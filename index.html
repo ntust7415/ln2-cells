@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>細胞液態氮桶管理系統</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #333; }
+    .container { max-width: 720px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    .header-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+    h2 { margin: 0; color: #0f766e; font-size: 20px; }
+    .btn-refresh { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #334155; font-size: 13px; cursor: pointer; font-weight: 600; }
+    .btn-refresh:hover { background: #f1f5f9; }
+    .selectors { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+    select, input[type="text"], input[type="date"] { padding: 8px 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 14px; }
+    .selectors select { flex: 1; min-width: 120px; }
+    .hint { font-size: 12px; color: #64748b; margin-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 16px; }
+    .cell { min-height: 76px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; font-size: 12px; text-align: center; padding: 6px 4px; border: 2px solid #e2e8f0; transition: 0.15s; user-select: none; -webkit-tap-highlight-color: transparent; }
+    .cell.empty { background: #f9fafb; color: #888; }
+    .cell.empty:hover { background: #e6fffa; border-color: #0f766e; }
+    .cell.selected { background: #ccfbf1; color: #0f766e; border-color: #0f766e; box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.2); }
+    .cell.occupied { background: #0f766e; color: #fff; border-color: #115e59; }
+    .cell.occupied:hover { background: #115e59; }
+    .pos-num { font-weight: bold; font-size: 15px; margin-bottom: 2px; }
+    .cell-name { font-size: 11px; word-break: break-all; line-height: 1.25; }
+    .panel { background: #f8f9fa; padding: 16px; border-radius: 8px; border: 1px solid #e0e0e0; display: none; }
+    .panel h3 { margin-top: 0; font-size: 16px; color: #0f766e; }
+    .form-group { margin-bottom: 10px; }
+    .form-group label { display: block; font-size: 13px; margin-bottom: 4px; font-weight: 600; }
+    .form-group input, .form-group select { width: 100%; box-sizing: border-box; }
+    .btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: 600; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: #0f766e; color: #fff; }
+    .btn-danger { background: #d93025; color: #fff; }
+    .btn-cancel { background: #e0e0e0; color: #333; margin-left: 8px; }
+    #status { font-size: 13px; color: #555; margin-bottom: 12px; }
+    #status.error { color: #d93025; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header-row">
+    <h2>細胞液態氮桶管理系統</h2>
+    <button class="btn-refresh" onclick="loadData()">重新同步</button>
+  </div>
+  <div id="status">資料載入中...</div>
+
+  <div class="selectors">
+    <select id="rackSel" onchange="resetAndRender()"></select>
+    <select id="boxSel" onchange="resetAndRender()"></select>
+  </div>
+
+  <div class="hint">點選多個空位可一次批量新增；點選已凍存格子可檢視或移除。</div>
+  <div id="grid" class="grid"></div>
+
+  <!-- 新增表單 -->
+  <div id="addPanel" class="panel">
+    <h3>填入細胞 — <span id="addPosLabel"></span></h3>
+    <div class="form-group">
+      <label>細胞株名稱</label>
+      <select id="cellLineInput" onchange="toggleCustomCellLine()"></select>
+      <input type="text" id="customCellLineInput" placeholder="請輸入自訂細胞株名稱" style="display:none; margin-top:8px;">
+    </div>
+    <div class="form-group">
+      <label>代數 (Passage)</label>
+      <input type="text" id="passageInput" placeholder="例如：P12">
+    </div>
+    <div class="form-group">
+      <label>凍存日期</label>
+      <input type="date" id="dateInput">
+    </div>
+    <div class="form-group">
+      <label>負責人員</label>
+      <input type="text" id="ownerInput" list="ownerList" placeholder="選擇或輸入姓名">
+      <datalist id="ownerList"></datalist>
+    </div>
+    <div class="form-group">
+      <label>備註 (選填)</label>
+      <input type="text" id="notesInput" placeholder="例如：1mL / 2e6 cells">
+    </div>
+    <button id="submitAddBtn" class="btn btn-primary" onclick="submitAdd()">確認寫入層架表</button>
+    <button class="btn btn-cancel" onclick="closePanels()">取消選取</button>
+  </div>
+
+  <!-- 檢視與移除 -->
+  <div id="infoPanel" class="panel">
+    <h3>凍存管資訊 — <span id="infoPosLabel"></span></h3>
+    <div id="infoContent" style="font-size:14px; line-height:1.8; margin-bottom:12px;"></div>
+    <button id="submitThawBtn" class="btn btn-danger" onclick="submitThaw()">移除（解凍取出）</button>
+    <button class="btn btn-cancel" onclick="closePanels()">關閉</button>
+  </div>
+</div>
+
+<script>
+  // 若重新建立了新的部署網址，請替換下方引號內的 /exec 網址
+  const API_URL = 'https://script.google.com/macros/s/AKfycbzZ2NFOb4dVGfVYE9SVMptvcvgbrSGT5N8BG-HF_a0kPKQHgOhvpgPorInG8uGt9AMF/exec';
+
+  let appData = { config: { racks: [], boxes: [], cellLines: [], owners: [] }, inventory: [] };
+  let selectedPositions = [];
+  let selectedVial = null;
+
+  window.onload = () => {
+    const now = new Date();
+    const localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+    document.getElementById('dateInput').value = localDate;
+    loadData();
+  };
+
+  function setStatus(msg, isError = false) {
+    const el = document.getElementById('status');
+    el.innerText = msg;
+    el.className = isError ? 'error' : '';
+  }
+
+  async function apiGet() {
+    const res = await fetch(API_URL + '?t=' + Date.now(), {
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'follow'
+    });
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      throw new Error('無法讀取試算表 API，請確認 Apps Script 已更新為純 API 版並重新部署為新版本（誰可以存取：所有人）。');
+    }
+    if (!json.ok) throw new Error(json.error || '讀取資料失敗');
+    return json.data;
+  }
+
+  async function apiPost(bodyObj) {
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(bodyObj)
+    });
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      throw new Error('寫入試算表 API 失敗，請確認 Apps Script 已更新並部署為新版本。');
+    }
+    if (!json.ok) throw new Error(json.error || '更新資料失敗');
+    return json.data;
+  }
+
+  async function loadData() {
+    setStatus('正在同步試算表資料...');
+    try {
+      const data = await apiGet();
+      initUI(data);
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  function initUI(data) {
+    appData = data;
+    fillSelect('rackSel', data.config.racks, '層架 ');
+    fillSelect('boxSel', data.config.boxes, '凍盒 ');
+    fillCellLineSelect(data.config.cellLines);
+
+    const dl = document.getElementById('ownerList');
+    dl.innerHTML = '';
+    data.config.owners.forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o;
+      dl.appendChild(opt);
+    });
+
+    setStatus('已同步最新資料（全系統共 ' + data.inventory.length + ' 管在庫）');
+    resetAndRender();
+  }
+
+  function fillSelect(id, items, prefix) {
+    const sel = document.getElementById(id);
+    const prev = sel.value;
+    sel.innerHTML = '';
+    items.forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item;
+      opt.text = prefix + item;
+      sel.appendChild(opt);
+    });
+    if (prev && items.includes(prev)) sel.value = prev;
+  }
+
+  function fillCellLineSelect(items) {
+    const sel = document.getElementById('cellLineInput');
+    const prev = sel.value;
+    sel.innerHTML = '';
+    items.filter(item => item !== '自訂').forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item;
+      opt.text = item;
+      sel.appendChild(opt);
+    });
+    const customOpt = document.createElement('option');
+    customOpt.value = '__CUSTOM__';
+    customOpt.text = '自訂';
+    sel.appendChild(customOpt);
+
+    if (prev && (items.includes(prev) || prev === '__CUSTOM__')) sel.value = prev;
+    toggleCustomCellLine();
+  }
+
+  function toggleCustomCellLine() {
+    const isCustom = document.getElementById('cellLineInput').value === '__CUSTOM__';
+    const customInput = document.getElementById('customCellLineInput');
+    customInput.style.display = isCustom ? 'block' : 'none';
+    if (isCustom) customInput.focus();
+    else customInput.value = '';
+  }
+
+  function resetAndRender() {
+    selectedPositions = [];
+    selectedVial = null;
+    document.getElementById('addPanel').style.display = 'none';
+    document.getElementById('infoPanel').style.display = 'none';
+    renderGrid();
+  }
+
+  function renderGrid() {
+    const rack = document.getElementById('rackSel').value;
+    const box = document.getElementById('boxSel').value;
+    const grid = document.getElementById('grid');
+    grid.innerHTML = '';
+
+    for (let pos = 1; pos <= 25; pos++) {
+      const item = appData.inventory.find(i =>
+        i.rack === rack && i.box === box && i.position === pos
+      );
+      const isSelected = selectedPositions.includes(pos);
+      const div = document.createElement('div');
+
+      if (item) {
+        div.className = 'cell occupied';
+        div.innerHTML = `<div class="pos-num">${pos}</div><div class="cell-name">${escapeHtml(item.cellLine)}<br>${escapeHtml(item.passage)}</div>`;
+        div.onclick = () => openInfo(pos, item);
+      } else if (isSelected) {
+        div.className = 'cell selected';
+        div.innerHTML = `<div class="pos-num">${pos}</div><div class="cell-name">✓ 已選取</div>`;
+        div.onclick = () => toggleEmptyCell(pos);
+      } else {
+        div.className = 'cell empty';
+        div.innerHTML = `<div class="pos-num">${pos}</div><div class="cell-name">空位</div>`;
+        div.onclick = () => toggleEmptyCell(pos);
+      }
+      grid.appendChild(div);
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function toggleEmptyCell(pos) {
+    selectedVial = null;
+    document.getElementById('infoPanel').style.display = 'none';
+
+    const idx = selectedPositions.indexOf(pos);
+    if (idx > -1) selectedPositions.splice(idx, 1);
+    else selectedPositions.push(pos);
+    selectedPositions.sort((a, b) => a - b);
+
+    renderGrid();
+
+    if (selectedPositions.length > 0) {
+      const rack = document.getElementById('rackSel').value;
+      const box = document.getElementById('boxSel').value;
+      document.getElementById('addPosLabel').innerText =
+        `${rack}-${box}｜已選 ${selectedPositions.length} 格（編號 ${selectedPositions.join(', ')}）`;
+      document.getElementById('addPanel').style.display = 'block';
+    } else {
+      document.getElementById('addPanel').style.display = 'none';
+    }
+  }
+
+  function openInfo(pos, item) {
+    selectedPositions = [];
+    selectedVial = item;
+    renderGrid();
+    document.getElementById('addPanel').style.display = 'none';
+    document.getElementById('infoPosLabel').innerText = `${item.rack}-${item.box}｜編號 ${pos}`;
+    document.getElementById('infoContent').innerHTML = `
+      <b>細胞株：</b>${escapeHtml(item.cellLine)}<br>
+      <b>代數：</b>${escapeHtml(item.passage)}<br>
+      <b>凍存日期：</b>${escapeHtml(item.freezeDate)}<br>
+      <b>負責人員：</b>${escapeHtml(item.owner)}<br>
+      <b>備註：</b>${escapeHtml(item.notes || '無')}
+    `;
+    document.getElementById('infoPanel').style.display = 'block';
+  }
+
+  function closePanels() {
+    resetAndRender();
+  }
+
+  async function submitAdd() {
+    if (selectedPositions.length === 0) { alert('請至少點選一個空位！'); return; }
+
+    let cellLine = document.getElementById('cellLineInput').value;
+    if (cellLine === '__CUSTOM__') {
+      cellLine = document.getElementById('customCellLineInput').value.trim();
+      if (!cellLine) { alert('請輸入自訂細胞株名稱！'); return; }
+    }
+
+    const owner = document.getElementById('ownerInput').value.trim();
+    if (!owner) { alert('請選擇或輸入負責人員！'); return; }
+
+    const btn = document.getElementById('submitAddBtn');
+    btn.disabled = true;
+    const count = selectedPositions.length;
+    setStatus(`正在寫入 ${count} 管細胞...`);
+
+    const payload = {
+      rack: document.getElementById('rackSel').value,
+      box: document.getElementById('boxSel').value,
+      positions: selectedPositions.slice(),
+      cellLine: cellLine,
+      passage: document.getElementById('passageInput').value.trim(),
+      freezeDate: document.getElementById('dateInput').value,
+      owner: owner,
+      notes: document.getElementById('notesInput').value.trim()
+    };
+
+    try {
+      const data = await apiPost({ action: 'addCells', payload });
+      appData = data;
+      document.getElementById('passageInput').value = '';
+      document.getElementById('notesInput').value = '';
+      document.getElementById('customCellLineInput').value = '';
+      setStatus(`已成功寫入 ${count} 管！全系統共 ${data.inventory.length} 管在庫`);
+      resetAndRender();
+    } catch (err) {
+      alert(err.message);
+      loadData();
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function submitThaw() {
+    if (!selectedVial) return;
+    if (!confirm(`確定要移除 ${selectedVial.rack}-${selectedVial.box} 編號 ${selectedVial.position} 的 ${selectedVial.cellLine} 嗎？`)) return;
+
+    const btn = document.getElementById('submitThawBtn');
+    btn.disabled = true;
+    setStatus('正在從層架工作表移除...');
+
+    try {
+      const data = await apiPost({
+        action: 'thawCell',
+        rack: selectedVial.rack,
+        box: selectedVial.box,
+        position: selectedVial.position,
+        vialId: selectedVial.vialId
+      });
+      appData = data;
+      setStatus('已移除並更新統計！全系統共 ' + data.inventory.length + ' 管在庫');
+      resetAndRender();
+    } catch (err) {
+      alert(err.message);
+      loadData();
+    } finally {
+      btn.disabled = false;
+    }
+  }
+</script>
+</body>
+</html>
